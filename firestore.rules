@@ -1,0 +1,42 @@
+
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function userRole() {
+      return get(
+        /databases/$(database)/documents/users/$(request.auth.uid)
+      ).data.role;
+    }
+
+    function isAdmin() {
+      return signedIn() && userRole() == "admin";
+    }
+
+    function isParent() {
+      return signedIn() && userRole() == "parent";
+    }
+
+    match /locations/{locationId} {
+      allow read: if isAdmin() || isParent();
+      allow write: if false;
+    }
+
+    match /alerts/{alertId} {
+      allow read: if isAdmin() || isParent();
+      allow write: if false;
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn() &&
+        (request.auth.uid == uid || isAdmin());
+
+      allow create, update, delete: if isAdmin();
+    }
+  }
+}
