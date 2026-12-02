@@ -1,12 +1,12 @@
 
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 
 import {
   getAuth,
   signInWithEmailAndPassword,
   onAuthStateChanged,
   signOut
-} from "https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js";
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 
 import {
   getFirestore,
@@ -17,550 +17,639 @@ import {
   orderBy,
   limit,
   onSnapshot
-} from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 import { firebaseConfig } from "./firebase-config.js";
 
-const $ = id => document.getElementById(id);
+// --------------------------------------------------
+// ROBO INVENTOR GPS TRACKER
+// --------------------------------------------------
 
-const landing = $("landing");
-const loginView = $("login-view");
-const appView = $("app-view");
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
 
 let selectedRole = "parent";
-let auth, db, currentUser;
-let locations = [];
-let alerts = [];
+let loginAttemptRole = null;
+let currentUser = null;
+let currentUserRole = null;
 
-let liveMap, historyMap, liveMarker;
-let liveLine, historyLine;
-let stopLocations, stopAlerts;
+let unsubscribeLocations = null;
+let unsubscribeAlerts = null;
 
-const firebaseReady =
-  firebaseConfig.apiKey &&
-  !firebaseConfig.apiKey.startsWith("PASTE_") &&
-  firebaseConfig.projectId &&
-  !firebaseConfig.projectId.startsWith("PASTE_");
+let trackerMap = null;
+let currentMarker = null;
+let routeLine = null;
+let alertMarkers = [];
 
-$("year").textContent = new Date().getFullYear();
+let latestLocation = null;
+let locationHistory = [];
 
-$("today-label").textContent =
-  new Date().toLocaleDateString(undefined, {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    year: "numeric"
-  });
+// --------------------------------------------------
+// HTML ELEMENT HELPER
+// --------------------------------------------------
 
-function show(view) {
-  landing.classList.toggle("hidden", view !== "landing");
-  loginView.classList.toggle("hidden", view !== "login");
-  appView.classList.toggle("hidden", view !== "app");
+function el(id) {
+  return document.getElementById(id);
 }
 
-function chooseRole(role) {
+function show(id) {
+  const node = el(id);
+  if (node) node.classList.remove("hidden");
+}
+
+function hide(id) {
+  const node = el(id);
+  if (node) node.classList.add("hidden");
+}
+
+function setText(id, value) {
+  const node = el(id);
+  if (node) node.textContent = value;
+}
+
+function setStatus(message) {
+  setText("loginStatus", message);
+}
+
+// --------------------------------------------------
+// ROLE SELECTION
+// --------------------------------------------------
+
+window.chooseRole = function (role) {
+  if (role !== "parent" && role !== "admin") return;
+
   selectedRole = role;
+  loginAttemptRole = role;
 
-  $("login-symbol").textContent =
-    role === "admin" ? "⚙" : "⌂";
+  setText(
+    "loginTitle",
+    role === "admin" ? "Admin Sign In" : "Parent Sign In"
+  );
 
-  $("login-eyebrow").textContent =
-    role === "admin" ? "ADMINISTRATOR PORTAL" : "PARENT PORTAL";
+  setStatus("");
 
-  $("login-title").textContent =
-    role === "admin" ? "Admin Sign In" : "Parent Sign In";
+  show("loginForm");
+};
 
-  $("login-description").textContent =
-    role === "admin"
-      ? "Sign in to manage the tracker and authorized access."
-      : "Sign in to view the GPS tracker shared with you.";
+// --------------------------------------------------
+// LOGIN
+// --------------------------------------------------
 
-  $("login-message").textContent = "";
-  $("login-form").reset();
+window.loginUser = async function (event) {
+  if (event) event.preventDefault();
 
-  show("login");
-}
+  const email = el("email")?.value.trim();
+  const password = el("password")?.value;
 
-$("parent-entry").addEventListener("click", () => chooseRole("parent"));
-$("admin-entry").addEventListener("click", () => chooseRole("admin"));
-$("back-home").addEventListener("click", () => show("landing"));
-
-if (firebaseReady) {
-  const app = initializeApp(firebaseConfig);
-
-  auth = getAuth(app);
-  db = getFirestore(app);
-
-  onAuthStateChanged(auth, async user => {
-    if (!user) {
-      currentUser = null;
-      cleanupListeners();
-
-      if (!appView.classList.contains("hidden")) {
-        show("landing");
-      }
-
-      return;
-    }
-
-    try {
-      const snap = await getDoc(
-        doc(db, "users", user.uid)
-      );
-
-      if (
-        !snap.exists() ||
-        !["admin", "parent"].includes(snap.data().role)
-      ) {
-        await signOut(auth);
-
-        $("login-message").textContent =
-          "This account has no authorized role. Contact the administrator.";
-
-        show("login");
-        return;
-      }
-
-      const role = snap.data().role;
-
-      if (role !== selectedRole) {
-        await signOut(auth);
-
-        $("login-message").textContent =
-          "This account is not authorized for " +
-          selectedRole +
-          " sign in.";
-
-        show("login");
-        return;
-      }
-
-      currentUser = {
-        ...user,
-        role
-      };
-
-      enterDashboard();
-
-    } catch (err) {
-      console.error(err);
-
-      $("login-message").textContent =
-        "Could not verify account permissions. Check Firebase setup.";
-
-      show("login");
-    }
-  });
-
-} else {
-  $("login-message").textContent =
-    "Firebase is not configured yet. Add your Firebase web app settings to firebase-config.js.";
-}
-
-$("login-form").addEventListener("submit", async e => {
-  e.preventDefault();
-
-  const email = $("email").value.trim();
-  const password = $("password").value;
-
-  if (!firebaseReady) {
-    $("login-message").textContent =
-      "Setup needed: add Firebase settings before signing in.";
-
+  if (!email || !password) {
+    setStatus("Please enter your email and password.");
     return;
   }
 
-  $("login-submit").disabled = true;
-  $("login-submit").textContent = "Signing in…";
+  const requestedRole = loginAttemptRole || selectedRole;
 
   try {
-    await signInWithEmailAndPassword(
+    setStatus("Signing in...");
+
+    const result = await signInWithEmailAndPassword(
       auth,
       email,
       password
     );
 
-  } catch (err) {
-    console.error(err);
+    await verifyUserRole(result.user, requestedRole);
 
-    $("login-message").textContent =
-      err.code === "auth/invalid-credential"
-        ? "Email or password is incorrect."
-        : "Sign-in failed: " + (err.code || "check your connection");
+  } catch (error) {
+    console.error("Login error:", error);
 
-  } finally {
-    $("login-submit").disabled = false;
-    $("login-submit").innerHTML = 'Sign In <span>→</span>';
+    setStatus(
+      friendlyError(error)
+    );
+
+    if (auth.currentUser) {
+      await signOut(auth);
+    }
+  }
+};
+
+// --------------------------------------------------
+// ROLE VERIFICATION
+// --------------------------------------------------
+
+async function verifyUserRole(user, expectedRole = null) {
+  try {
+    const userRef = doc(db, "users", user.uid);
+    const userSnap = await getDoc(userRef);
+
+    if (!userSnap.exists()) {
+      await signOut(auth);
+      throw new Error("No user role is configured for this account.");
+    }
+
+    const userData = userSnap.data();
+    const role = userData.role;
+
+    if (role !== "admin" && role !== "parent") {
+      await signOut(auth);
+      throw new Error("Invalid account role.");
+    }
+
+    if (expectedRole && role !== expectedRole) {
+      await signOut(auth);
+      throw new Error(
+        `This account is not registered as ${expectedRole}.`
+      );
+    }
+
+    currentUser = user;
+    currentUserRole = role;
+    loginAttemptRole = null;
+
+    hide("loginPage");
+    show("dashboard");
+
+    setText("userEmail", user.email || "Signed in");
+    setText("userRole", role.toUpperCase());
+
+    if (role === "admin") {
+      show("adminNavigation");
+    } else {
+      hide("adminNavigation");
+    }
+
+    startTrackerListeners();
+    initializeMap();
+
+  } catch (error) {
+    console.error("Role verification error:", error);
+    throw error;
+  }
+}
+
+// --------------------------------------------------
+// AUTH SESSION
+// --------------------------------------------------
+
+onAuthStateChanged(auth, async (user) => {
+  if (user) {
+    try {
+      // Do not assume a new login role on page refresh.
+      await verifyUserRole(user, loginAttemptRole);
+    } catch (error) {
+      console.error("Session verification failed:", error);
+      setStatus(error.message);
+      show("loginPage");
+      hide("dashboard");
+    }
+  } else {
+    currentUser = null;
+    currentUserRole = null;
+    stopTrackerListeners();
+
+    show("loginPage");
+    hide("dashboard");
   }
 });
 
-$("logout-button").addEventListener("click", () => signOut(auth));
-$("mobile-logout").addEventListener("click", () => signOut(auth));
+// --------------------------------------------------
+// LOGOUT
+// --------------------------------------------------
 
-function enterDashboard() {
-  show("app");
-
-  $("user-email").textContent =
-    currentUser.email || "Signed in";
-
-  $("user-role").textContent =
-    currentUser.role.toUpperCase();
-
-  $("user-avatar").textContent =
-    (currentUser.email || "U")[0].toUpperCase();
-
-  $("admin-nav").classList.toggle(
-    "hidden",
-    currentUser.role !== "admin"
-  );
-
-  $("device-id-display").textContent =
-    currentUser.role === "admin"
-      ? "Configure in Firebase"
-      : "ROBO INVENTOR GPS";
-
-  setupMaps();
-  startListeners();
-}
-
-function setupMaps() {
-  if (!window.L) return;
-
-  if (!liveMap) {
-    liveMap = L.map("map").setView([20.5937, 78.9629], 5);
-
-    L.tileLayer(
-      "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
-      {
-        maxZoom: 19,
-        attribution: "&copy; OpenStreetMap"
-      }
-    ).addTo(liveMap);
-
-    liveLine = L.polyline([], {
-      color: "#36a5ff",
-      weight: 4,
-      opacity: 0.85
-    }).addTo(liveMap);
+window.logoutUser = async function () {
+  try {
+    stopTrackerListeners();
+    await signOut(auth);
+  } catch (error) {
+    console.error("Logout error:", error);
+    alert("Unable to sign out. Please try again.");
   }
+};
 
-  if (!historyMap) {
-    historyMap = L.map("history-map").setView(
-      [20.5937, 78.9629],
-      5
-    );
+// --------------------------------------------------
+// FIREBASE LIVE LISTENERS
+// --------------------------------------------------
 
-    L.tileLayer(
-      "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
-      {
-        maxZoom: 19,
-        attribution: "&copy; OpenStreetMap"
-      }
-    ).addTo(historyMap);
+function startTrackerListeners() {
+  stopTrackerListeners();
 
-    historyLine = L.polyline([], {
-      color: "#36a5ff",
-      weight: 4,
-      opacity: 0.85
-    }).addTo(historyMap);
-  }
-
-  setTimeout(() => {
-    liveMap.invalidateSize();
-    historyMap.invalidateSize();
-  }, 250);
-}
-
-function cleanupListeners() {
-  if (stopLocations) stopLocations();
-  if (stopAlerts) stopAlerts();
-
-  stopLocations = null;
-  stopAlerts = null;
-}
-
-function startListeners() {
-  cleanupListeners();
-
-  const locRef = query(
+  const locationsQuery = query(
     collection(db, "locations"),
     orderBy("timestamp", "desc"),
     limit(300)
   );
 
-  stopLocations = onSnapshot(
-    locRef,
-    snap => {
-      locations = snap.docs
-        .map(d => ({ id: d.id, ...d.data() }))
-        .filter(validPoint);
+  unsubscribeLocations = onSnapshot(
+    locationsQuery,
+    (snapshot) => {
+      const locations = [];
 
-      renderLocations();
+      snapshot.forEach((item) => {
+        const data = item.data();
+
+        const latitude = Number(data.latitude);
+        const longitude = Number(data.longitude);
+
+        if (
+          Number.isFinite(latitude) &&
+          Number.isFinite(longitude) &&
+          latitude >= -90 &&
+          latitude <= 90 &&
+          longitude >= -180 &&
+          longitude <= 180
+        ) {
+          locations.push({
+            id: item.id,
+            ...data,
+            latitude,
+            longitude
+          });
+        }
+      });
+
+      locationHistory = locations;
+      latestLocation = locations.length ? locations[0] : null;
+
+      updateDashboard();
+      updateMap();
     },
-    err => console.error("Location listener:", err)
+    (error) => {
+      console.error("Location listener error:", error);
+      setText("connectionStatus", "Cloud connection error");
+    }
   );
 
-  const alertRef = query(
+  const alertsQuery = query(
     collection(db, "alerts"),
     orderBy("timestamp", "desc"),
-    limit(50)
+    limit(100)
   );
 
-  stopAlerts = onSnapshot(
-    alertRef,
-    snap => {
-      alerts = snap.docs.map(d => ({
-        id: d.id,
-        ...d.data()
-      }));
+  unsubscribeAlerts = onSnapshot(
+    alertsQuery,
+    (snapshot) => {
+      const alerts = [];
 
-      renderAlerts();
+      snapshot.forEach((item) => {
+        alerts.push({
+          id: item.id,
+          ...item.data()
+        });
+      });
+
+      displayAlerts(alerts);
+      updateAlertMarkers(alerts);
     },
-    err => console.error("Alert listener:", err)
+    (error) => {
+      console.error("Alert listener error:", error);
+      setText("alertStatus", "Unable to load alerts");
+    }
   );
 }
 
-function validPoint(p) {
-  return (
-    Number.isFinite(Number(p.latitude)) &&
-    Number.isFinite(Number(p.longitude)) &&
-    Number(p.latitude) >= -90 &&
-    Number(p.latitude) <= 90 &&
-    Number(p.longitude) >= -180 &&
-    Number(p.longitude) <= 180
-  );
+function stopTrackerListeners() {
+  if (unsubscribeLocations) {
+    unsubscribeLocations();
+    unsubscribeLocations = null;
+  }
+
+  if (unsubscribeAlerts) {
+    unsubscribeAlerts();
+    unsubscribeAlerts = null;
+  }
 }
 
-function toDate(v) {
-  if (v?.toDate) return v.toDate();
-  if (typeof v === "number") return new Date(v);
-  if (typeof v === "string") return new Date(v);
+// --------------------------------------------------
+// TIMESTAMP HELPERS
+// --------------------------------------------------
+
+function timestampToDate(value) {
+  if (!value) return null;
+
+  if (typeof value.toDate === "function") {
+    return value.toDate();
+  }
+
+  if (typeof value === "number") {
+    return new Date(value);
+  }
+
+  if (typeof value === "string") {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? null : date;
+  }
+
+  if (value.seconds) {
+    return new Date(value.seconds * 1000);
+  }
 
   return null;
 }
 
-function timeText(v) {
-  const d = toDate(v);
+function formatDate(value) {
+  const date = timestampToDate(value);
 
-  return d && !isNaN(d)
-    ? d.toLocaleString()
-    : "Unknown";
+  if (!date || Number.isNaN(date.getTime())) {
+    return "Unknown";
+  }
+
+  return date.toLocaleString();
 }
 
-function isFresh(v) {
-  const d = toDate(v);
+function isFresh(value) {
+  const date = timestampToDate(value);
 
-  return (
-    d &&
-    !isNaN(d) &&
-    Date.now() - d.getTime() < 30000 &&
-    Date.now() >= d.getTime() - 60000
+  if (!date) return false;
+
+  const age = Date.now() - date.getTime();
+
+  return age >= 0 && age <= 30000;
+}
+
+// --------------------------------------------------
+// DASHBOARD
+// --------------------------------------------------
+
+function updateDashboard() {
+  if (!latestLocation) {
+    setText("connectionStatus", "Waiting for GPS data");
+    setText("gpsStatus", "No location received");
+    setText("latitude", "--");
+    setText("longitude", "--");
+    setText("lastUpdate", "--");
+    setText("satellites", "--");
+    setText("accuracy", "--");
+    setText("locationCount", "0");
+    setText("gpsFix", "Unknown");
+    return;
+  }
+
+  const data = latestLocation;
+  const fresh = isFresh(data.timestamp);
+
+  setText(
+    "connectionStatus",
+    fresh ? "Online" : "Offline / No recent update"
+  );
+
+  setText(
+    "gpsStatus",
+    data.gpsFix === true ? "GPS Fix Available" : "GPS Fix Not Confirmed"
+  );
+
+  setText("latitude", data.latitude.toFixed(6));
+  setText("longitude", data.longitude.toFixed(6));
+  setText("lastUpdate", formatDate(data.timestamp));
+
+  setText(
+    "satellites",
+    data.satellites ?? "--"
+  );
+
+  setText(
+    "accuracy",
+    data.accuracy != null ? `${data.accuracy} m` : "--"
+  );
+
+  setText(
+    "gpsFix",
+    data.gpsFix === true ? "Yes" : "No / Unknown"
+  );
+
+  setText("locationCount", String(locationHistory.length));
+
+  setText(
+    "deviceStatus",
+    fresh ? "Connected" : "No recent cloud update"
   );
 }
 
-function renderLocations() {
-  const latest = locations[0];
+// --------------------------------------------------
+// MAP
+// --------------------------------------------------
 
-  $("point-count").textContent = locations.length;
+function initializeMap() {
+  const mapElement = el("map");
 
-  if (!latest) {
-    $("device-status").textContent = "Waiting";
-    $("device-status-note").textContent = "No cloud update received";
-    $("gps-status").textContent = "Unknown";
-    $("last-update").textContent = "—";
-    $("latitude").textContent = "—";
-    $("longitude").textContent = "—";
-    $("accuracy").textContent = "—";
-
+  if (!mapElement || typeof L === "undefined") {
+    console.warn("Map element or Leaflet library not found.");
     return;
   }
 
-  const fresh = isFresh(latest.timestamp);
+  if (trackerMap) {
+    setTimeout(() => trackerMap.invalidateSize(), 100);
+    return;
+  }
 
-  $("device-status").textContent =
-    fresh ? "Online" : "Offline";
+  trackerMap = L.map("map").setView([22.9734, 78.6569], 5);
 
-  $("device-status-note").textContent =
-    fresh
-      ? "Recent cloud update received"
-      : "Last update is older than 30 seconds";
+  L.tileLayer(
+    "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+    {
+      attribution: "&copy; OpenStreetMap contributors",
+      maxZoom: 19
+    }
+  ).addTo(trackerMap);
 
-  $("gps-status").textContent =
-    latest.gpsFix === true
-      ? "Fixed"
-      : latest.gpsFix === false
-        ? "No fix"
-        : "Reported";
+  routeLine = L.polyline([], {
+    color: "#168cff",
+    weight: 4
+  }).addTo(trackerMap);
 
-  $("gps-note").textContent =
-    latest.satellites != null
-      ? `${latest.satellites} satellites`
-      : "GPS fix reported by device";
+  setTimeout(() => trackerMap.invalidateSize(), 200);
 
-  $("last-update").textContent =
-    timeText(latest.timestamp);
+  updateMap();
+}
 
-  $("latitude").textContent =
-    Number(latest.latitude).toFixed(6);
+function updateMap() {
+  if (!trackerMap || !latestLocation) return;
 
-  $("longitude").textContent =
-    Number(latest.longitude).toFixed(6);
+  const data = latestLocation;
+  const position = [data.latitude, data.longitude];
 
-  $("accuracy").textContent =
-    latest.accuracy != null
-      ? `${latest.accuracy} m`
-      : "Not supplied";
-
-  const pts = locations
-    .slice()
-    .reverse()
-    .map(p => [
-      Number(p.latitude),
-      Number(p.longitude)
-    ]);
-
-  if (liveMap && pts.length) {
-    liveLine.setLatLngs(pts);
-
-    if (!liveMarker) {
-      liveMarker = L.marker(pts[pts.length - 1]).addTo(liveMap);
+  if (!isFresh(data.timestamp) || data.gpsFix !== true) {
+    // Do not present an old or unconfirmed point as a live position.
+    if (currentMarker) {
+      trackerMap.removeLayer(currentMarker);
+      currentMarker = null;
+    }
+  } else {
+    if (!currentMarker) {
+      currentMarker = L.marker(position).addTo(trackerMap);
     } else {
-      liveMarker.setLatLng(pts[pts.length - 1]);
+      currentMarker.setLatLng(position);
     }
 
-    liveMarker.bindPopup(
-      `<b>ROBO INVENTOR GPS</b><br>
-      ${Number(latest.latitude).toFixed(6)},
-      ${Number(latest.longitude).toFixed(6)}<br>
-      ${timeText(latest.timestamp)}`
+    currentMarker.bindPopup(
+      `<b>Latest confirmed GPS fix</b><br>
+       Latitude: ${data.latitude.toFixed(6)}<br>
+       Longitude: ${data.longitude.toFixed(6)}<br>
+       Updated: ${formatDate(data.timestamp)}`
     );
-
-    if (fresh) {
-      liveMap.panTo(pts[pts.length - 1]);
-    }
   }
 
-  if (historyMap && pts.length) {
-    historyLine.setLatLngs(pts);
-    historyMap.fitBounds(historyLine.getBounds().pad(0.15));
+  const routePoints = locationHistory
+    .filter((point) => point.gpsFix === true)
+    .map((point) => [point.latitude, point.longitude])
+    .reverse();
+
+  if (routeLine) {
+    routeLine.setLatLngs(routePoints);
   }
 
-  $("recent-table").innerHTML =
-    locations.slice(0, 8).map(p => `
-      <tr>
-        <td>${escapeHtml(timeText(p.timestamp))}</td>
-        <td>${Number(p.latitude).toFixed(6)}</td>
-        <td>${Number(p.longitude).toFixed(6)}</td>
-        <td>${p.gpsFix === true ? "Fixed" : "—"}</td>
-      </tr>
-    `).join("") ||
-    '<tr><td colspan="4" class="empty-cell">No points yet.</td></tr>';
-
-  $("history-table").innerHTML =
-    locations.map(p => `
-      <tr>
-        <td>${escapeHtml(timeText(p.timestamp))}</td>
-        <td>${Number(p.latitude).toFixed(6)}</td>
-        <td>${Number(p.longitude).toFixed(6)}</td>
-        <td>${p.accuracy == null
-          ? "—"
-          : escapeHtml(String(p.accuracy) + " m")}</td>
-      </tr>
-    `).join("") ||
-    '<tr><td colspan="4" class="empty-cell">No route points yet.</td></tr>';
+  if (currentMarker) {
+    trackerMap.panTo(position);
+  } else if (routePoints.length > 0) {
+    trackerMap.fitBounds(routePoints, { padding: [30, 30] });
+  }
 }
 
-function renderAlerts() {
-  $("alert-count").textContent = alerts.length;
+// --------------------------------------------------
+// SOS ALERTS
+// --------------------------------------------------
 
-  if (!alerts.length) {
-    $("latest-sos").textContent = "No SOS alerts received.";
-    $("alerts-list").textContent = "No SOS alerts received.";
+function displayAlerts(alerts) {
+  const container = el("alertList");
+  if (!container) return;
 
+  container.replaceChildren();
+
+  if (alerts.length === 0) {
+    const message = document.createElement("p");
+    message.textContent = "No alerts received.";
+    container.appendChild(message);
+    setText("alertStatus", "No active alerts");
     return;
   }
 
-  const latest = alerts[0];
+  setText("alertStatus", `${alerts.length} alert(s) received`);
 
-  $("latest-sos").textContent =
-    `SOS received: ${timeText(latest.timestamp)}`;
+  alerts.forEach((alert) => {
+    const card = document.createElement("div");
+    card.className = "alert-card";
 
-  $("alerts-list").innerHTML = alerts.map(a => `
-    <div class="info-row">
-      <span>${escapeHtml(timeText(a.timestamp))}</span>
-      <b>${
-        validPoint(a)
-          ? `${Number(a.latitude).toFixed(6)}, ${Number(a.longitude).toFixed(6)}`
-          : "SOS event received"
-      }</b>
-    </div>
-  `).join("");
+    const heading = document.createElement("strong");
+    heading.textContent = alert.message || "SOS Alert";
+
+    const time = document.createElement("p");
+    time.textContent = formatDate(alert.timestamp);
+
+    card.append(heading, time);
+    container.appendChild(card);
+  });
 }
 
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, c => ({
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#39;"
-  }[c]));
+function updateAlertMarkers(alerts) {
+  if (!trackerMap) return;
+
+  alertMarkers.forEach((marker) => trackerMap.removeLayer(marker));
+  alertMarkers = [];
+
+  alerts.forEach((alert) => {
+    const latitude = Number(alert.latitude);
+    const longitude = Number(alert.longitude);
+
+    if (
+      !Number.isFinite(latitude) ||
+      !Number.isFinite(longitude) ||
+      latitude < -90 ||
+      latitude > 90 ||
+      longitude < -180 ||
+      longitude > 180
+    ) {
+      return;
+    }
+
+    const marker = L.marker([latitude, longitude])
+      .addTo(trackerMap)
+      .bindPopup(
+        `SOS Alert<br>${formatDate(alert.timestamp)}`
+      );
+
+    alertMarkers.push(marker);
+  });
 }
 
-function switchPage(page) {
-  const pages = [
-    "overview",
-    "history",
-    "alerts",
-    "device",
-    "users"
-  ];
+// --------------------------------------------------
+// ADMIN NAVIGATION
+// --------------------------------------------------
 
-  pages.forEach(p => {
-    $(p + "-page").classList.toggle("hidden", p !== page);
+window.showAdminSection = function (sectionId) {
+  if (currentUserRole !== "admin") {
+    alert("Admin access required.");
+    return;
+  }
+
+  const section = el(sectionId);
+
+  if (!section) return;
+
+  document.querySelectorAll(".admin-section").forEach((item) => {
+    item.classList.add("hidden");
   });
 
-  document.querySelectorAll(".nav-item").forEach(b => {
-    b.classList.toggle("active", b.dataset.page === page);
-  });
+  section.classList.remove("hidden");
+};
 
-  const titles = {
-    overview: [
-      "Overview",
-      "Monitor the latest device location and connection."
-    ],
-    history: [
-      "Route History",
-      "Explore recorded GPS points and travelled routes."
-    ],
-    alerts: [
-      "SOS Alerts",
-      "Review emergency events received from the tracker."
-    ],
-    device: [
-      "Device Settings",
-      "Review the tracker and cloud connection settings."
-    ],
-    users: [
-      "Parent Access",
-      "Manage authorized parent account access."
-    ]
+// --------------------------------------------------
+// MAP CONTROLS
+// --------------------------------------------------
+
+window.centerMap = function () {
+  if (!trackerMap || !latestLocation) return;
+
+  if (!isFresh(latestLocation.timestamp) || latestLocation.gpsFix !== true) {
+    alert("There is no fresh, confirmed GPS fix to center on.");
+    return;
+  }
+
+  trackerMap.setView(
+    [latestLocation.latitude, latestLocation.longitude],
+    17
+  );
+};
+
+window.fitRoute = function () {
+  if (!trackerMap || !locationHistory.length) return;
+
+  const points = locationHistory
+    .filter((point) => point.gpsFix === true)
+    .map((point) => [point.latitude, point.longitude]);
+
+  if (!points.length) {
+    alert("No confirmed GPS route points are available.");
+    return;
+  }
+
+  trackerMap.fitBounds(points, { padding: [30, 30] });
+};
+
+// --------------------------------------------------
+// ERROR MESSAGES
+// --------------------------------------------------
+
+function friendlyError(error) {
+  const code = error.code || "";
+
+  const messages = {
+    "auth/invalid-credential": "Incorrect email or password.",
+    "auth/user-not-found": "Account not found.",
+    "auth/wrong-password": "Incorrect password.",
+    "auth/invalid-email": "Please enter a valid email.",
+    "auth/too-many-requests": "Too many attempts. Try again later.",
+    "auth/network-request-failed": "Network error. Check your internet."
   };
 
-  $("page-title").textContent = titles[page][0];
-  $("page-subtitle").textContent = titles[page][1];
-
-  if (page === "history" && historyMap) {
-    setTimeout(() => historyMap.invalidateSize(), 200);
-  }
+  return messages[code] || error.message || "Sign-in failed.";
 }
 
-document.querySelectorAll("[data-page]").forEach(b => {
-  b.addEventListener("click", () => switchPage(b.dataset.page));
-});
+// --------------------------------------------------
+// PERIODIC FRESHNESS DISPLAY
+// --------------------------------------------------
 
-$("refresh-history").addEventListener("click", () => {
-  if (historyMap) historyMap.invalidateSize();
-});
-
-show("landing");
+setInterval(() => {
+  if (latestLocation) {
+    updateDashboard();
+    updateMap();
+  }
+}, 5000);
