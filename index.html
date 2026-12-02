@@ -1,0 +1,279 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#07111f">
+  <title>ROBO INVENTOR | GPS Tracker</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+</head>
+<body>
+  <div class="ambient ambient-one"></div>
+  <div class="ambient ambient-two"></div>
+
+  <header class="topbar">
+    <a class="brand" href="#">
+      <span class="brand-mark">RI</span>
+      <span>ROBO <b>INVENTOR</b><small>GPS TRACKER</small></span>
+    </a>
+    <div class="top-status"><span class="status-dot"></span> CLOUD TRACKING PORTAL</div>
+  </header>
+
+  <main>
+    <section id="landing" class="landing">
+      <div class="hero-copy">
+        <div class="eyebrow">YOUR WORLD, CONNECTED</div>
+        <h1>Know where<br>your device <em>is.</em></h1>
+        <p class="hero-description">
+          A private GPS tracking space to view the latest reported location,
+          follow travelled routes and receive important SOS updates.
+        </p>
+        <div class="feature-pills">
+          <span>⌖ Live location</span>
+          <span>↝ Route history</span>
+          <span>◉ SOS alerts</span>
+        </div>
+      </div>
+
+      <div class="login-panel">
+        <div class="panel-orbit">
+          <div class="orbit-ring"></div>
+          <div class="orbit-core">⌖</div>
+          <span class="orbit-point"></span>
+        </div>
+        <div class="panel-heading">
+          <div class="eyebrow">SECURE ACCESS</div>
+          <h2>Welcome back</h2>
+          <p>Select your account type to continue.</p>
+        </div>
+
+        <button class="role-button" id="parent-entry">
+          <span class="role-icon">⌂</span>
+          <span><b>Parent Sign In</b><small>View authorized tracking information</small></span>
+          <span class="arrow">↗</span>
+        </button>
+
+        <button class="role-button" id="admin-entry">
+          <span class="role-icon">⚙</span>
+          <span><b>Admin Sign In</b><small>Manage the tracker and access</small></span>
+          <span class="arrow">↗</span>
+        </button>
+
+        <div class="secure-note">▣ Protected sign-in · Authorized accounts only</div>
+      </div>
+    </section>
+
+    <section id="login-view" class="login-view hidden">
+      <button class="back-link" id="back-home">← Back to home</button>
+      <div class="login-card">
+        <div class="login-symbol" id="login-symbol">⌂</div>
+        <div class="eyebrow" id="login-eyebrow">PARENT PORTAL</div>
+        <h2 id="login-title">Parent Sign In</h2>
+        <p id="login-description">Sign in to view the GPS tracker shared with you.</p>
+
+        <form id="login-form">
+          <label for="email">Email address</label>
+          <input id="email" type="email" autocomplete="username"
+                 placeholder="Enter your email" required>
+
+          <label for="password">Password</label>
+          <input id="password" type="password" autocomplete="current-password"
+                 placeholder="Enter your password" required>
+
+          <button class="primary-button" id="login-submit" type="submit">
+            Sign In <span>→</span>
+          </button>
+          <p class="form-message" id="login-message" role="status"></p>
+        </form>
+        <p class="login-foot">Accounts are created and managed by the administrator.</p>
+      </div>
+    </section>
+
+    <section id="app-view" class="app-view hidden">
+      <aside class="sidebar">
+        <a class="brand side-brand" href="#">
+          <span class="brand-mark">RI</span>
+          <span>ROBO <b>INVENTOR</b><small>GPS TRACKER</small></span>
+        </a>
+
+        <div class="side-label">WORKSPACE</div>
+        <button class="nav-item active" data-page="overview">◫ Overview</button>
+        <button class="nav-item" data-page="history">↝ Route History</button>
+        <button class="nav-item" data-page="alerts">
+          ♧ SOS Alerts <span class="nav-count" id="alert-count">0</span>
+        </button>
+
+        <div id="admin-nav" class="hidden">
+          <div class="side-label">ADMINISTRATION</div>
+          <button class="nav-item" data-page="device">⌘ Device Settings</button>
+          <button class="nav-item" data-page="users">♙ Parent Access</button>
+        </div>
+
+        <div class="sidebar-bottom">
+          <div class="user-chip">
+            <div class="avatar" id="user-avatar">U</div>
+            <div>
+              <b id="user-email">Account</b>
+              <small id="user-role">USER</small>
+            </div>
+          </div>
+          <button class="logout-button" id="logout-button">↪ Sign out</button>
+        </div>
+      </aside>
+
+      <div class="main-area">
+        <div class="mobile-head">
+          <span class="brand-mark">RI</span>
+          <b>ROBO INVENTOR</b>
+          <button id="mobile-logout">Sign out</button>
+        </div>
+
+        <div class="page-top">
+          <div>
+            <div class="eyebrow">GPS CONTROL CENTER</div>
+            <h1 id="page-title">Overview</h1>
+            <p id="page-subtitle">Monitor the latest device location and connection.</p>
+          </div>
+          <div class="top-right">
+            <span class="live-badge"><i></i> CLOUD STATUS</span>
+            <span class="date-label" id="today-label"></span>
+          </div>
+        </div>
+
+        <div id="overview-page" class="page-content">
+          <div class="metric-grid">
+            <div class="metric-card">
+              <div class="metric-label">DEVICE STATUS</div>
+              <div class="metric-value" id="device-status">Waiting</div>
+              <div class="metric-note" id="device-status-note">No cloud update received</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">GPS FIX</div>
+              <div class="metric-value" id="gps-status">Unknown</div>
+              <div class="metric-note" id="gps-note">Waiting for GPS data</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">LAST UPDATE</div>
+              <div class="metric-value compact" id="last-update">—</div>
+              <div class="metric-note">Time received by cloud</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-label">ROUTE POINTS</div>
+              <div class="metric-value" id="point-count">0</div>
+              <div class="metric-note">Recorded cloud locations</div>
+            </div>
+          </div>
+
+          <div class="content-grid">
+            <div class="surface map-surface">
+              <div class="surface-heading">
+                <div><h3>Live Location</h3><p>Latest GPS position reported by your device</p></div>
+                <span class="map-tag">● MAP</span>
+              </div>
+              <div id="map"></div>
+              <div class="coordinates">
+                <div><small>LATITUDE</small><b id="latitude">—</b></div>
+                <div><small>LONGITUDE</small><b id="longitude">—</b></div>
+                <div><small>GPS ACCURACY</small><b id="accuracy">—</b></div>
+              </div>
+            </div>
+
+            <div class="right-stack">
+              <div class="surface info-surface">
+                <div class="surface-heading">
+                  <div><h3>Tracker Information</h3><p>Device connection details</p></div>
+                </div>
+                <div class="info-row"><span>Device name</span><b>ROBO INVENTOR GPS</b></div>
+                <div class="info-row"><span>Controller</span><b>NodeMCU ESP8266</b></div>
+                <div class="info-row"><span>GPS module</span><b>GY-GPS6MV2</b></div>
+                <div class="info-row"><span>Update interval</span><b>Target: 5 seconds</b></div>
+                <div class="info-row"><span>Data source</span><b>Firebase</b></div>
+              </div>
+
+              <div class="surface sos-surface">
+                <div class="sos-heading">
+                  <span class="sos-icon">!</span>
+                  <div><h3>SOS Emergency</h3><p>Latest emergency event</p></div>
+                </div>
+                <div id="latest-sos" class="empty-state small-empty">No SOS alerts received.</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="surface recent-surface">
+            <div class="surface-heading">
+              <div><h3>Recent Location Updates</h3><p>Most recent positions received from the cloud</p></div>
+              <button class="text-button" data-page="history">View history →</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>TIME</th><th>LATITUDE</th><th>LONGITUDE</th><th>GPS FIX</th></tr></thead>
+                <tbody id="recent-table">
+                  <tr><td colspan="4" class="empty-cell">Waiting for the first GPS update.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div id="history-page" class="page-content hidden">
+          <div class="surface recent-surface">
+            <div class="surface-heading">
+              <div><h3>Travelled Route</h3><p>Recorded points successfully received by Firebase</p></div>
+              <button class="text-button" id="refresh-history">Refresh data</button>
+            </div>
+            <div id="history-map" class="history-map"></div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>TIME</th><th>LATITUDE</th><th>LONGITUDE</th><th>ACCURACY</th></tr></thead>
+                <tbody id="history-table">
+                  <tr><td colspan="4" class="empty-cell">No route points yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div id="alerts-page" class="page-content hidden">
+          <div class="surface recent-surface">
+            <div class="surface-heading">
+              <div><h3>SOS Alert History</h3><p>Emergency events reported by the tracker</p></div>
+            </div>
+            <div id="alerts-list" class="empty-state">No SOS alerts received.</div>
+          </div>
+        </div>
+
+        <div id="device-page" class="page-content hidden">
+          <div class="surface settings-surface">
+            <h3>Device Settings</h3>
+            <p>These settings are informational until the ESP8266 is connected.</p>
+            <div class="info-row"><span>Device ID</span><b id="device-id-display">Not configured</b></div>
+            <div class="info-row"><span>Cloud collection</span><b>locations</b></div>
+            <div class="info-row"><span>Expected update</span><b>About every 5 seconds</b></div>
+            <div class="notice">The dashboard marks the tracker offline when updates become old. GPS, Wi-Fi and cloud delays can interrupt tracking. An old point will not be shown as live.</div>
+          </div>
+        </div>
+
+        <div id="users-page" class="page-content hidden">
+          <div class="surface settings-surface">
+            <h3>Parent Account Access</h3>
+            <p>Only the administrator can grant parent access.</p>
+            <div class="notice">Create parent accounts in Firebase Authentication, then assign the <b>parent</b> role to their Firebase user record in Firestore. Never share the admin password.</div>
+            <p class="small-muted">This starter website does not create accounts or change roles from the browser.</p>
+          </div>
+        </div>
+
+        <footer>
+          © <span id="year"></span> ROBO INVENTOR · GPS TRACKER
+          <span>Location may be delayed by GPS, Wi-Fi or cloud connectivity.</span>
+        </footer>
+      </div>
+    </section>
+  </main>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
