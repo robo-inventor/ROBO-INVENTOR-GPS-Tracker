@@ -208,13 +208,18 @@ async function verifyUserRole(user, expectedRole = null) {
   }
 
   const userData = userSnap.data();
-  const role = userData.role;
+
+  // Accept Admin, admin, ADMIN, Parent, and parent.
+  const role = String(userData.role || "").trim().toLowerCase();
 
   if (role !== "admin" && role !== "parent") {
     throw new Error("This account has an invalid role.");
   }
 
-  if (expectedRole && role !== expectedRole) {
+  if (
+    expectedRole &&
+    role !== String(expectedRole).trim().toLowerCase()
+  ) {
     throw new Error(
       `This account is not registered as ${expectedRole}.`
     );
@@ -226,6 +231,7 @@ async function verifyUserRole(user, expectedRole = null) {
 
   setText("user-email", user.email || "Signed in");
   setText("user-role", role.toUpperCase());
+
   setText(
     "user-avatar",
     (user.email || "U").charAt(0).toUpperCase()
@@ -410,7 +416,6 @@ function timestampToDate(value) {
   }
 
   if (typeof value === "number") {
-    // Support Unix timestamps in seconds or milliseconds.
     return new Date(value < 1000000000000 ? value * 1000 : value);
   }
 
@@ -465,6 +470,7 @@ function updateDashboard() {
   const fresh = isFresh(data.timestamp);
 
   setText("device-status", fresh ? "Online" : "Offline");
+
   setText(
     "device-status-note",
     fresh
